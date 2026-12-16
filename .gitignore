@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Training data and runs (large, regenerate locally)
+train/datasets/
+train/runs/
+train/yolo11n.pt
+*.cache
+
+# Local settings (contain secrets)
+*.env
+!config/*.env.example
+
+# macOS
+.DS_Store
