@@ -24,7 +24,7 @@ flowchart LR
     PRN[Centauri Carbon] -->|status every 15 s| GATE
     subgraph PI[Raspberry Pi 5]
         GATE{Printing?} -->|yes| YOLO[YOLO11n model]
-        YOLO --> CONF{3 hits in the<br/>last few checks?}
+        YOLO --> CONF{3 hits in the<br/>last 6 checks?}
     end
     CONF -->|yes| PAUSE[Pause the print]
     CONF -->|yes| OBS[OBS on my Mac<br/>switches to Mayday]
@@ -33,7 +33,7 @@ flowchart LR
     MAC[MacBook M3] -.->|trains the model| PI
 ```
 
-The Pi checks the camera every 5 seconds, but only while the printer says it's actually printing. One weird frame isn't enough to set it off. It needs 3 hits within the last few checks. Once that happens, it pauses the printer over my local network, tells OBS to switch scenes, and saves a snapshot. It also keeps a frame every 10 seconds while printing, so I keep building my own dataset.
+The Pi checks the camera every 5 seconds, but only while the printer says it's actually printing. One weird frame isn't enough to set it off. It needs 3 hits within the last 6 checks (about 30 seconds). Once that happens, it pauses the printer over my local network, tells OBS to switch scenes, and saves a snapshot. It also keeps a frame every 10 seconds while printing, so I keep building my own dataset.
 
 My Mac does the training (Apple's GPU is way faster for that), and the Pi does the watching. The Pi runs the model at about 4 frames a second on its CPU, which is way more than it needs for one check every 5 seconds.
 
@@ -42,7 +42,7 @@ My Mac does the training (Apple's GPU is way faster for that), and the Pi does t
 | Test | Result |
 |---|---|
 | Model v2 on images it never trained on | mAP50 0.601 (precision 0.67, recall 0.58) |
-| About 6,000 frames of normal prints and an idle printer, lights off overnight | 0 false alarms |
+| About 6,000 frames of normal prints and an idle printer, lights off overnight | 0 false alarms, even at the lower 0.3 cutoff |
 | Failed print #1, a big spaghetti mess | caught |
 | Spaghetti dropped on the bed during a live run | caught, paused and Mayday in 10 seconds |
 | Failed print #2, a few thin loose strands | missed at cutoff 0.4, caught at 0.3 but about 5 minutes in |
@@ -92,7 +92,7 @@ Other docs: [commands](docs/commands.md), [printer status codes](docs/printer-st
 - [x] Train a model (v1 flopped, v2 works)
 - [x] Live watching with the OBS Mayday switch
 - [x] Only watch while printing, auto-pause, run 24/7 on the Pi
-- [ ] Lower the cutoff to 0.3 and use 3 of the last 6 checks (double checking it on 5,369 clean frames first)
+- [x] Lower the cutoff to 0.3 and use 3 of the last 6 checks
 - [ ] Train v3 on my own failure frames so it catches thin spaghetti faster
 - [ ] Get a ping on my phone or Discord when it pauses a print
 - [ ] Catch other failures too, like blobs and layer shifts

@@ -48,7 +48,7 @@ So I added a `tune` command that scores every saved frame once, then replays dif
 | 0.3 or 0.25 | 3 of 4, 3 of 6, 3 of 8 | all three |
 | any | 4 of 8 | missed fail #2 |
 
-The cutoff was the problem. Fail #2's thin strands scored around 0.3 to 0.4, right under my 0.4 line. My plan is to go with a 0.3 cutoff and 3 of the last 6 checks, once I confirm it still doesn't flag anything in the 5,369 clean frames.
+The cutoff was the problem. Fail #2's thin strands scored around 0.3 to 0.4, right under my 0.4 line. So I went back to the 5,369 clean frames from the night before and ran `tune` on them too. At 0.3, only one frame out of all of them even scored that high, and nothing came close to an alert. At 0.25 it would have cried wolf once, at 8 PM. So 0.3 with 3 of the last 6 checks is the new default.
 
 Even then, it caught fail #2 about 5 and a half minutes in, which is too slow. That's what v3 is for: I'll label my own failure frames from these tests and train on them, so it learns what thin spaghetti looks like on my printer specifically.
 

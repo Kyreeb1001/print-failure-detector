@@ -4,7 +4,7 @@ Print-failure detector for the Pi (runs the model trained on the Mac).
 
 Test a folder of saved frames:
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py test /media/Storage/print-watch/frames/2026-12-16/unlabeled
-  options: --model ~/print-watch/model-v2.pt  --conf 0.4
+  options: --model ~/print-watch/model-v2.pt  --conf 0.3
 Frames with detections are saved with boxes drawn to
   /media/Storage/print-watch/hits/<folder name>/
 
@@ -14,7 +14,7 @@ print, switches OBS on the Mac to the Mayday scene (the light macro does the
 lights) and saves a snapshot. While printing it also saves a frame every 10 s
 for training (replaces the old collector).
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py watch
-  options: --every 5  --conf 0.4  --need 3  --window 4  --cooldown 600
+  options: --every 5  --conf 0.3  --need 3  --window 6  --cooldown 600
            --no-obs  --no-pause  --save-every 10 (0 = don't save frames)
 Tune the alert settings on saved frames (scores each frame once, then replays
 different cutoffs and "k of the last n" rules; shows alert times per setting):
@@ -75,7 +75,7 @@ def test(folder, a):
     folder = Path(folder).expanduser()
     if not folder.is_dir():
         sys.exit(f"No such folder: {folder}")
-    conf = float(opt(a, "--conf", 0.4))
+    conf = float(opt(a, "--conf", 0.3))
     model = load_model(a)
     out = BASE / "hits" / f"{folder.parent.name}-{folder.name}"
     out.mkdir(parents=True, exist_ok=True)
@@ -209,8 +209,8 @@ def watch(a):
     if not cam or not printer_host():
         sys.exit("PRINTER_CAM_URL (and PRINTER_HOST) aren't set.")
     every = float(opt(a, "--every", 5))
-    conf = float(opt(a, "--conf", 0.4))
-    need, window = int(opt(a, "--need", 3)), int(opt(a, "--window", 4))
+    conf = float(opt(a, "--conf", 0.3))
+    need, window = int(opt(a, "--need", 3)), int(opt(a, "--window", 6))
     cooldown = float(opt(a, "--cooldown", 600))
     save_every = float(opt(a, "--save-every", 10))
     use_obs, use_pause = "--no-obs" not in a, "--no-pause" not in a

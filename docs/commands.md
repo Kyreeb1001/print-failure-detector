@@ -17,8 +17,8 @@ Everything I actually run, in one place.
 | Option | Default | Meaning |
 |---|---|---|
 | `--every` | 5 | seconds between checks |
-| `--conf` | 0.4 | detection cutoff |
-| `--need` / `--window` | 3 / 4 | alert when *need* of the last *window* checks hit |
+| `--conf` | 0.3 | detection cutoff |
+| `--need` / `--window` | 3 / 6 | alert when *need* of the last *window* checks hit |
 | `--cooldown` | 600 | seconds before alerting again |
 | `--save-every` | 10 | save a frame every N s while printing (0 = off) |
 | `--no-pause` / `--no-obs` | | skip pausing / skip OBS |
