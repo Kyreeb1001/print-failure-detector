@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 """
+
+# ==========================================================================
+# LEARNING BRANCH: same code that runs on my Pi, plus study comments.
+#   # ->  what the next bit does
+#   # Q:  a question to answer in my notebook / the Code Walkthrough note
+# main stays clean. None of these comments change how the code runs.
+# ==========================================================================
 Print-failure detector for the Pi (runs the model trained on the Mac).
 
 Test a folder of saved frames:
@@ -29,6 +36,10 @@ Settings are read from /etc/print-watch.env automatically (or the environment):
   OBS_HOST (the Mac's IP), OBS_PORT (4455), OBS_WS_PASSWORD,
   MAYDAY_SCENE (default "Mayday": capitals, spaces and <> are ignored)
 """
+# -> Only built-in Python modules up here. The heavy stuff (ultralytics,
+#    obsws_python, json) gets imported inside the function that needs it.
+# Q: Why load ultralytics inside load_model() instead of up here?
+#    (Hint: what does `status` or `obs-test` need?)
 import os
 import re
 import sys
@@ -41,6 +52,10 @@ from pathlib import Path
 ENV_FILE = Path("/etc/print-watch.env")
 
 
+# -> Reads KEY=VALUE lines from /etc/print-watch.env, so the camera link
+#    and OBS password live in one locked-down file, not in the code.
+# Q: setdefault only sets a key if it's missing. So if the same setting is
+#    in my shell AND the file, which one wins?
 def load_env_file():
     """Read KEY=VALUE lines from /etc/print-watch.env (camera URL, OBS host and password)."""
     try:
@@ -54,15 +69,22 @@ def load_env_file():
 
 
 load_env_file()
+# -> These run once, the moment the script starts.
+# Q: DEFAULT_MODEL still says model-v2. So how is the service running v3?
+#    (Look at ExecStart in print-detect.service.)
 HOME = Path.home()
 DEFAULT_MODEL = HOME / "print-watch" / "model-v2.pt"
 BASE = Path(os.environ.get("PRINT_WATCH_DIR", "/media/Storage/print-watch"))
 
 
+# -> A tiny homemade argument reader: find the flag, return the word after it.
+# Q: What happens if I type `--conf` as the very last word with nothing after it?
+# Q: What would Python's argparse do for me that this doesn't?
 def opt(a, flag, default):
     return a[a.index(flag) + 1] if flag in a else default
 
 
+# Q: Why sys.exit() here instead of letting YOLO crash with its own error?
 def load_model(a):
     from ultralytics import YOLO
     path = Path(opt(a, "--model", DEFAULT_MODEL)).expanduser()
@@ -71,6 +93,8 @@ def load_model(a):
     return YOLO(str(path))
 
 
+# -> Runs the model on every saved frame in a folder and saves copies of the
+#    frames that had boxes. This is how I checked v2/v3 on old prints.
 def test(folder, a):
     folder = Path(folder).expanduser()
     if not folder.is_dir():
@@ -83,6 +107,8 @@ def test(folder, a):
     print(f"Checking {len(files)} frames in {folder} (conf {conf})")
     t0, hits = time.time(), []
     for i, f in enumerate(files, 1):
+        # Q: imgsz=640 shrinks every frame to 640 px. What do I gain, and what could I miss?
+        # Q: device="cpu" because the Pi has no GPU. What would I use on the Mac?
         r = model.predict(str(f), conf=conf, imgsz=640, device="cpu", verbose=False)[0]
         if len(r.boxes):
             hits.append((f.name, len(r.boxes), max(float(c) for c in r.boxes.conf)))
@@ -102,9 +128,13 @@ def test(folder, a):
         print(f"Frames with boxes drawn: {out}")
 
 
+# -> Every JPEG starts with FF D8 and ends with FF D9. The printer cam is an MJPEG
+#    stream (JPEGs back to back), so grab_frame cuts out the first full one.
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
 
 
+# Q: What's max_bytes protecting me from if the camera sends junk forever?
+# Q: What does timeout=10 do if the camera is unplugged?
 def grab_frame(url, timeout=10, max_bytes=8_000_000):
     """One JPEG from the camera (snapshot URL or MJPEG stream)."""
     with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -126,6 +156,9 @@ def log(msg):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
+# -> Talks to OBS on the Mac over its WebSocket, finds the Mayday scene and switches to it.
+# Q: Every error gets caught and it returns False instead of crashing. Why is
+#    that the right call for a watcher that runs 24/7?
 def obs_mayday():
     """Switch OBS (on the Mac) to the Mayday scene. Returns True if it worked."""
     try:
@@ -142,6 +175,8 @@ def obs_mayday():
     logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
     try:
         cl = obs.ReqClient(host=host, port=port, password=pw, timeout=3)
+        # -> [^a-z0-9] means "anything that's not a lowercase letter or digit", and it gets deleted.
+        # Q: Walk "<Mayday>" through this line. What comes out, and why does it match?
         want = re.sub(r"[^a-z0-9]", "", os.environ.get("MAYDAY_SCENE", "Mayday").lower())
         names = [x["sceneName"] for x in cl.get_scene_list().scenes]
         scene = next((n for n in names if re.sub(r"[^a-z0-9]", "", n.lower()) == want), None)
@@ -157,6 +192,9 @@ def obs_mayday():
 
 
 # Centauri Carbon print states (PrintInfo.Status over SDCP, via pycentauri)
+# -> Status codes from my printer-status-codes note.
+# Q: Why only watch at 13 and not during prep (1, 16, 20)? What would the camera
+#    see during homing and leveling?
 PRINTING = 13
 STATE_NAMES = {0: "idle", 6: "paused", 8: "stopped", 9: "completed", 13: "printing", 14: "error"}
 
@@ -169,6 +207,10 @@ def printer_host():
     return host
 
 
+# -> Runs the pycentauri command-line tool as a separate program.
+# Q: Why look for `centauri` next to sys.executable instead of just typing `centauri`?
+#    (Hint: venv.)
+# Q: What would happen without timeout=15 if the printer froze?
 def centauri(*args, timeout=15):
     """Run the pycentauri CLI from this venv. Returns (ok, stdout)."""
     import subprocess
@@ -193,6 +235,7 @@ def printer_status():
         return None
 
 
+# Q: Why wait 3 s and re-check the status instead of trusting `ok` from the command?
 def pause_print():
     ok, out = centauri("print", "pause", "--enable-control")
     time.sleep(3)
@@ -204,6 +247,8 @@ def pause_print():
     return False
 
 
+# -> The main loop the service runs. Every lap does 4 things:
+#    1) is a print running?  2) grab a frame  3) look for spaghetti  4) alert if confirmed
 def watch(a):
     cam = os.environ.get("PRINTER_CAM_URL")
     if not cam or not printer_host():
@@ -217,7 +262,11 @@ def watch(a):
     model = load_model(a)
     alerts = BASE / "alerts"
     alerts.mkdir(parents=True, exist_ok=True)
+    # -> A rolling memory of the last 6 checks (True = spaghetti, False = clean).
+    # Q: When a 7th result gets appended, what happens to the oldest one?
     recent = deque(maxlen=window)
+    # Q: Why use minus infinity for "last time" instead of 0?
+    #    (Hint: what's t0 - (-inf)?)
     never = float("-inf")
     last_alert, last_save, fails = never, never, 0
     state, last_state_check = None, never
@@ -227,11 +276,13 @@ def watch(a):
     while True:
         t0 = time.time()
         # 1) is a print running? (asked every 15 s)
+        # Q: The camera gets checked every 5 s but the printer only every 15 s. Why ask it less often?
         if t0 - last_state_check >= 15:
             last_state_check = t0
             new = printer_status()
             if new != state:
                 log(f"printer: {STATE_NAMES.get(new, new) if new is not None else 'unreachable'}")
+                # Q: Why wipe the recent hits as soon as the printer stops printing?
                 if new != PRINTING:
                     recent.clear()
             state = new
@@ -244,6 +295,7 @@ def watch(a):
             fails = 0
         except Exception as e:
             fails += 1
+            # Q: This only logs the 1st and 10th camera failure in a row. Why not every one?
             if fails in (1, 10):
                 log(f"camera unreachable ({e.__class__.__name__})")
             time.sleep(every)
@@ -255,6 +307,9 @@ def watch(a):
             d.mkdir(parents=True, exist_ok=True)
             (d / f"{now:%H%M%S}.jpg").write_bytes(jpg)
         # 3) look for spaghetti
+        # -> Writes the frame to disk, then the model reads the file back.
+        # Q: Could I skip the disk and hand the model the image straight from memory?
+        #    What would I need to turn the bytes into an image first?
         tmp = alerts / "_latest.jpg"
         tmp.write_bytes(jpg)
         r = model.predict(str(tmp), conf=conf, imgsz=640, device="cpu", verbose=False)[0]
@@ -264,6 +319,9 @@ def watch(a):
             log(f"spaghetti seen (conf {max(float(c) for c in r.boxes.conf):.2f}), "
                 f"{sum(recent)}/{len(recent)} recent checks")
         # 4) confirmed: pause, Mayday, snapshot
+        # -> sum() works on True/False because True counts as 1.
+        # Q: With every=5 and need=3, what's the fastest an alert can fire after
+        #    spaghetti shows up? (Test #1 caught it in about 10 s.)
         if sum(recent) >= need and t0 - last_alert > cooldown:
             last_alert = t0
             snap = alerts / f"{now:%Y-%m-%d_%H%M%S}.jpg"
@@ -275,19 +333,28 @@ def watch(a):
                 obs_mayday()
             recent.clear()
             last_state_check = never  # re-read the state right away
+        # Q: Why subtract how long this lap took? And what does max(0.0, ...) stop from happening?
         time.sleep(max(0.0, every - (time.time() - t0)))
 
 
+# -> Turns a frame name like 105219.jpg into seconds since midnight (10:52:19).
+# Q: What breaks for a print that runs past midnight?
 def frame_seconds(name):
     t = name.split(".")[0]
     return int(t[:2]) * 3600 + int(t[2:4]) * 60 + int(t[4:6]) if t.isdigit() and len(t) == 6 else None
 
 
-def score_folder(folder, model):
-    """Max spaghetti confidence per frame (0 = nothing), cached next to the hits."""
+# -> Scores every frame once and caches the numbers per model, so `tune`
+#    doesn't re-run YOLO on thousands of frames each time.
+# Q: Why score at conf=0.1 here when the real cutoff is 0.3?
+def score_folder(folder, model, tag="model-v2"):
+    """Max spaghetti confidence per frame (0 = nothing), cached per model next to the hits."""
     import json
     folder = Path(folder).expanduser()
-    cache = BASE / "scores" / f"{folder.parent.name}-{folder.name}.json"
+    cache = BASE / "scores" / f"{folder.parent.name}-{folder.name}-{tag}.json"
+    old = BASE / "scores" / f"{folder.parent.name}-{folder.name}.json"  # pre-v3 caches were all v2
+    if tag == "model-v2" and old.exists() and not cache.exists():
+        old.rename(cache)
     files = sorted(folder.glob("*.jpg"))
     scores = json.loads(cache.read_text()) if cache.exists() else {}
     todo = [f for f in files if f.name not in scores]
@@ -304,6 +371,9 @@ def score_folder(folder, model):
     return [(n, scores[n]) for n in sorted(scores) if frame_seconds(n) is not None]
 
 
+# -> Replays watch()'s alert rule on cached scores, no camera needed.
+# Q: Which part of watch() does the 60-second gap check copy?
+# Q: What does simulate() NOT do that watch() does?
 def simulate(seq, cut, need, window, cooldown=600):
     recent, last, alerts = deque(maxlen=window), float("-inf"), []
     prev = None
@@ -320,11 +390,14 @@ def simulate(seq, cut, need, window, cooldown=600):
     return alerts
 
 
+# Q: The cache tag comes from the model's filename. What goes wrong if two
+#    different models are both called best.pt?
 def tune(folders, a):
     model = load_model(a)
+    tag = Path(opt(a, "--model", DEFAULT_MODEL)).stem
     for folder in folders:
-        seq = score_folder(folder, model)
-        print(f"\n== {folder}: {len(seq)} frames ==")
+        seq = score_folder(folder, model, tag)
+        print(f"\n== {folder} ({tag}): {len(seq)} frames ==")
         for cut in (0.25, 0.3, 0.35, 0.4):
             hits = [n for n, c in seq if c >= cut]
             print(f"conf >= {cut}: {len(hits)} frames over the cutoff")
@@ -334,6 +407,7 @@ def tune(folders, a):
                 print(f"   {need} of last {window}: {len(al)} alert(s): {when}")
 
 
+# -> Reads the first word (test / watch / tune / status / obs-test) and runs that.
 def main(a):
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
@@ -348,7 +422,11 @@ def main(a):
     elif a[0] == "obs-test":
         obs_mayday()
     elif a[0] == "tune" and len(a) > 1:
-        tune([x for x in a[1:] if not x.startswith("--")], a)
+        # -> This was the tune bug fix: skip flags AND the word right after a flag.
+        # Q: Walk `tune A --model m.pt B` through it. Which words end up in folders?
+        folders = [x for i, x in enumerate(a[1:], 1)
+                   if not x.startswith("--") and not a[i - 1].startswith("--")]  # skip flag values
+        tune(folders, a)
     elif a[0] == "status":
         st = printer_status()
         print(f"printer at {printer_host()}: {STATE_NAMES.get(st, st) if st is not None else 'unreachable'} ({st})")
