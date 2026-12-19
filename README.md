@@ -66,7 +66,7 @@ Then my code on top decides what a detection actually means. It only looks while
 | Spaghetti dropped on the bed during a live run | caught, paused and Mayday in 10 seconds |
 | Failed print #2, a few thin loose strands | v2: caught at 0.3 but about 5 minutes in. v3: caught 37 seconds in |
 | Real failure #1, at home (Dec 18, noon) | caught, print paused about 20 seconds after the first hit |
-| Real failure #2, while I was 20 miles away (Dec 18, evening) | caught and paused right away, phone ping, lights went red at home |
+| Real failure #2, while I was 20 miles away (Dec 18, evening) | caught and paused right away, photo on my phone and smartwatch, lights went red at home |
 
 My first model (v1) scored basically zero, 0.003. Same code, same hardware. The dataset's labels were just bad: tiny boxes on huge messes, boxes around perfectly normal layers. Switching to a better labeled dataset took it to 0.601.
 
@@ -83,7 +83,7 @@ These weren't staged. Both happened on Dec 18, the day after I switched to v3.
 
 **Noon:** a small blob showed up on the right side of the bed a few minutes in. Three hits in about 15 seconds, then it paused the print. It's tiny in the picture, and that's kind of the point. I'd rather it catch it there than after 40 minutes of air printing.
 
-**Evening:** this one's my favorite. I started the print over Tailscale from work, 20 miles from my printer. Some loose spaghetti started in that box area, and it paused right away, my phone buzzed, and the Govee app showed my room lights had gone red at home. I wasn't anywhere near it, and nothing got wrecked.
+**Evening:** this one's my favorite. I started the print over Tailscale from work, 20 miles from my printer. Some loose spaghetti started in that box area, and it paused right away. My phone buzzed, my smartwatch showed the alert with the snapshot right on my wrist, and the Govee app showed my room lights had gone red at home. I wasn't anywhere near it, and nothing got wrecked.
 
 More detail in [docs/results.md](docs/results.md).
 
