@@ -10,6 +10,7 @@ Everything I actually run, in one place.
 | `watch` | Live mode (what the service runs) |
 | `status` | Printer state, e.g. `idle (0)`, plus progress and the raw numbers the printer reports |
 | `obs-test` | Switches OBS to Mayday once (tests the link and password) |
+| `victory-test` | Sends the "PRINT DONE" ping with a live photo from the printer camera (needs `NTFY_TOPIC`) |
 | `alert-test` | Sends a test push to your phone, plus the newest Mayday snapshot if there is one (needs `NTFY_TOPIC`) |
 | `test <folder>` | Runs the model over saved frames; hits saved to `<PRINT_WATCH_DIR>/hits/` |
 | `tune <folder> [...]` | Scores frames once (cached), then replays cutoffs 0.25-0.4 × rules 3/4, 3/6, 3/8, 4/8 and shows when each would alert |
