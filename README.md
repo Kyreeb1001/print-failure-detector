@@ -2,7 +2,7 @@
 
 My printer has a camera, so I figured it should actually do something with it.
 
-This runs on my Raspberry Pi and watches my Elegoo Centauri Carbon while it prints. If it sees spaghetti, it pauses the print, flips my stream to the Mayday scene, and turns my room lights red. Everything stays on my own network. No cloud, no accounts.
+This runs on my Raspberry Pi and watches my Elegoo Centauri Carbon while it prints. If it sees spaghetti, it pauses the print, flips my stream to the Mayday scene, turns my room lights red, and pings my phone with a snapshot. The detecting all happens on my own network. No cloud, no accounts. (The phone ping goes through ntfy, which is optional.)
 
 I built it over a week to learn computer vision and to stop coming back to a nest of filament.
 
@@ -28,12 +28,14 @@ flowchart LR
     end
     CONF -->|yes| PAUSE[Pause the print]
     CONF -->|yes| OBS[OBS on my Mac<br/>switches to Mayday]
+    CONF -->|yes| PHONE[Phone ping<br/>with a snapshot]
     OBS --> LIGHTS[Room lights go red]
+    PI -.->|status page| WIDGETS[OBS widgets:<br/>Spaghetti-O-Meter + print cat]
     PAUSE --> PRN
     MAC[MacBook M3] -.->|trains the model| PI
 ```
 
-The Pi checks the camera every 5 seconds, but only while the printer says it's actually printing. One weird frame isn't enough to set it off. It needs 3 hits within the last 6 checks (about 30 seconds). Once that happens, it pauses the printer over my local network, tells OBS to switch scenes, and saves a snapshot. It also keeps a frame every 10 seconds while printing, so I keep building my own dataset.
+The Pi checks the camera every 5 seconds, but only while the printer says it's actually printing. One weird frame isn't enough to set it off. It needs 3 hits within the last 6 checks (about 30 seconds). Once that happens, it pauses the printer over my local network, tells OBS to switch scenes, saves a snapshot, and sends that snapshot to my phone. It also keeps a frame every 10 seconds while printing, so I keep building my own dataset.
 
 My Mac does the training (Apple's GPU is way faster for that), and the Pi does the watching. The Pi runs the model at about 4 frames a second on its CPU, which is way more than it needs for one check every 5 seconds.
 
@@ -42,14 +44,16 @@ My Mac does the training (Apple's GPU is way faster for that), and the Pi does t
 | Test | Result |
 |---|---|
 | Model v2 on images it never trained on | mAP50 0.601 (precision 0.67, recall 0.58) |
+| Model v3 vs v2 on my own printer's frames | mAP50 0.828 vs 0.486, recall 0.80 vs 0.40 |
 | About 6,000 frames of normal prints and an idle printer, lights off overnight | 0 false alarms, even at the lower 0.3 cutoff |
 | Failed print #1, a big spaghetti mess | caught |
 | Spaghetti dropped on the bed during a live run | caught, paused and Mayday in 10 seconds |
-| Failed print #2, a few thin loose strands | missed at cutoff 0.4, caught at 0.3 but about 5 minutes in |
+| Failed print #2, a few thin loose strands | v2: caught at 0.3 but about 5 minutes in. v3: caught 37 seconds in |
+| A real failure I didn't stage (Dec 18) | caught, print paused about 20 seconds after the first hit |
 
 My first model (v1) scored basically zero, 0.003. Same code, same hardware. The dataset's labels were just bad: tiny boxes on huge messes, boxes around perfectly normal layers. Switching to a better labeled dataset took it to 0.601.
 
-The second test is the one I'm still working on. Thin strands are harder for it to see than a big tangled mess, so it's slow to react to them. The fix is training a v3 on my own failure frames, which I already have from these tests.
+Thin strands were the weak spot. v2 learned on other people's printers, so it was slow to notice them on mine. v3 is trained on the same data plus my own labeled failure frames, and that fixed it: fail #2 went from 5 and a half minutes to 37 seconds. Then on Dec 18 a print actually failed on me without me setting it up, and v3 caught it and paused it before it got bad. That one felt good.
 
 More detail in [docs/results.md](docs/results.md).
 
@@ -61,10 +65,11 @@ The short version, on the Pi:
 sudo apt install -y python3-venv libgl1 libglib2.0-0
 python3 -m venv ~/print-watch/.venv
 ~/print-watch/.venv/bin/pip install -r requirements-pi.txt
-cp print_detect.py models/model-v2.pt ~/print-watch/
+cp print_detect.py models/model-v3.pt ~/print-watch/
 # fill in config/print-watch.env.example and save it as /etc/print-watch.env (chmod 600)
 ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py status     # can it see the printer?
 ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py obs-test   # does OBS switch?
+~/print-watch/.venv/bin/python ~/print-watch/print_detect.py alert-test # does my phone buzz? (only if NTFY_TOPIC is set)
 # then install systemd/print-detect.service
 sudo systemctl enable --now print-detect && journalctl -u print-detect -f
 ```
@@ -73,12 +78,24 @@ The full walkthrough is in [docs/setup-pi.md](docs/setup-pi.md). If you want to 
 
 Other docs: [commands](docs/commands.md), [printer status codes](docs/printer-status-codes.md), [troubleshooting](docs/troubleshooting.md).
 
+## Phone pings and the status page
+
+**Phone:** I use [ntfy](https://ntfy.sh). Install the app, subscribe to a topic name, and put the same name in `/etc/print-watch.env` as `NTFY_TOPIC`. Anyone who knows the topic can read it, so make it long and random, not `my-printer`. A Mayday sends the snapshot to your phone.
+
+**Status page:** while it's watching, the Pi also serves a little read-only JSON page at `http://<PI_IP>:8091/status` with the printer state, progress, the model's live confidence, and the last few checks. It's only on my home network. The two widgets in `widgets/` read it as OBS browser sources:
+
+- **Spaghetti-O-Meter:** the live confidence, where the cutoff is, and how many of the last 6 checks hit
+- **Print cat:** a pixel Russian Blue that walks across while it prints, freaks out on a Mayday, and sleeps when it's done
+
+Open either one with nothing set and it runs a demo. Point it at your Pi with `?pi=http://<PI_IP>:8091/status` at the end of the file URL.
+
 ## What's in here
 
 ```
-├── print_detect.py              # the detector: watch, test, tune, status, obs-test
+├── print_detect.py              # the detector: watch, test, tune, status, obs-test, alert-test
 ├── train/train_failure_model.py # training script (I run it on my Mac)
-├── models/model-v2.pt           # the trained model (5.5 MB)
+├── models/model-v3.pt           # the current model (5.5 MB); model-v2.pt is the old one
+├── widgets/                     # OBS widgets: Spaghetti-O-Meter and the print cat
 ├── config/print-watch.env.example
 ├── systemd/print-detect.service
 ├── legacy/print_watch.py        # my first frame collector, replaced by watch mode
@@ -93,8 +110,10 @@ Other docs: [commands](docs/commands.md), [printer status codes](docs/printer-st
 - [x] Live watching with the OBS Mayday switch
 - [x] Only watch while printing, auto-pause, run 24/7 on the Pi
 - [x] Lower the cutoff to 0.3 and use 3 of the last 6 checks
-- [ ] Train v3 on my own failure frames so it catches thin spaghetti faster
-- [ ] Get a ping on my phone or Discord when it pauses a print
+- [x] Train v3 on my own failure frames so it catches thin spaghetti faster
+- [x] Get a ping on my phone when it pauses a print (ntfy)
+- [x] Status page plus OBS widgets
+- [ ] Discord ping too
 - [ ] Catch other failures too, like blobs and layer shifts
 
 ## Credits

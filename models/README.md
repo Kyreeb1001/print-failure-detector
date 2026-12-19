@@ -2,6 +2,7 @@
 
 | File | Run | Data | mAP50 | Precision | Recall |
 |---|---|---|---|---|---|
+| `model-v3.pt` | v3 | v2's data + my own labeled failure frames | 0.828 on my frames | | 0.80 on my frames |
 | `model-v2.pt` | v2 | spaghetti-segmentation v31 (2,628 train / 300 val) | 0.601 | 0.67 | 0.58 |
 
 - Architecture: **YOLO11n** (2.59 M parameters, 6.4 GFLOPs), 640 px input, single class `spaghetti`

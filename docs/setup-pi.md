@@ -19,7 +19,7 @@ Heads up: on the Pi, `pip install ultralytics` pulled the NVIDIA version of PyTo
 
 ## 3. Code and model
 ```bash
-scp print_detect.py models/model-v2.pt <PI_USER>@<PI_IP>:~/print-watch/
+scp print_detect.py models/model-v3.pt <PI_USER>@<PI_IP>:~/print-watch/
 ```
 
 ## 4. Frame storage
@@ -48,6 +48,8 @@ See [`config/print-watch.env.example`](../config/print-watch.env.example) for al
 ```
 OBS needs **Tools → WebSocket Server Settings → Enable WebSocket server** (port 4455, authentication on). Reserve the Mac's IP in your router so `OBS_HOST` stays valid.
 
+Optional phone ping: install the ntfy app, subscribe to a long random topic name, add `NTFY_TOPIC=<that name>` to `/etc/print-watch.env`, then run `print_detect.py alert-test`.
+
 ## 7. Service
 Edit `<PI_USER>` in [`systemd/print-detect.service`](../systemd/print-detect.service), then:
 ```bash
@@ -55,5 +57,6 @@ sudo cp systemd/print-detect.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now print-detect
 journalctl -u print-detect -f
 ```
+You should see `status page on port 8091` near the top. `curl http://<PI_IP>:8091/status` from another computer should give you a line of JSON.
 
 [← Back to README](../README.md)

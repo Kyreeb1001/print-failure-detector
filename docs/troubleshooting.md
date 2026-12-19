@@ -14,5 +14,8 @@ Every problem I ran into while building this, and what fixed it.
 | `spaghetti seen` but never alerts | hits too sparse for the rule | lower `--conf` / widen `--window` (run `tune` first) |
 | `printer: unreachable` | printer off or its IP changed | check the printer; reserve its IP |
 | Log shows numbers like `16`, `20` | printer prep states | see [printer status codes](printer-status-codes.md) |
+| `status page off: port 8091 busy` | something else is using the port | set `STATUS_PORT` to another number |
+| Widgets say PI OFFLINE | wrong address, or `watch` isn't running | `curl http://<PI_IP>:8091/status` from the Mac |
+| No phone ping | app subscribed to a different topic | the topic in the app and `NTFY_TOPIC` have to match exactly |
 
 [← Back to README](../README.md)
