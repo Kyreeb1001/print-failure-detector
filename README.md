@@ -65,11 +65,25 @@ Then my code on top decides what a detection actually means. It only looks while
 | Failed print #1, a big spaghetti mess | caught |
 | Spaghetti dropped on the bed during a live run | caught, paused and Mayday in 10 seconds |
 | Failed print #2, a few thin loose strands | v2: caught at 0.3 but about 5 minutes in. v3: caught 37 seconds in |
-| A real failure I didn't stage (Dec 18) | caught, print paused about 20 seconds after the first hit |
+| Real failure #1, at home (Dec 18, noon) | caught, print paused about 20 seconds after the first hit |
+| Real failure #2, while I was 20 miles away (Dec 18, evening) | caught and paused right away, phone ping, lights went red at home |
 
 My first model (v1) scored basically zero, 0.003. Same code, same hardware. The dataset's labels were just bad: tiny boxes on huge messes, boxes around perfectly normal layers. Switching to a better labeled dataset took it to 0.601.
 
 Thin strands were the weak spot. v2 learned on other people's printers, so it was slow to notice them on mine. v3 is trained on the same data plus my own labeled failure frames, and that fixed it: fail #2 went from 5 and a half minutes to 37 seconds. Then on Dec 18 a print actually failed on me without me setting it up, and v3 caught it and paused it before it got bad. That one felt good.
+
+## Real catches
+
+These weren't staged. Both happened on Dec 18, the day after I switched to v3.
+
+<p align="center">
+  <img src="docs/images/real-catch-1.jpg" width="48%" alt="Small spaghetti blob caught at 0.35 confidence">
+  <img src="docs/images/real-catch-2.jpg" width="48%" alt="Loose strands caught at 0.37 confidence during a remote print">
+</p>
+
+**Noon:** a small blob showed up on the right side of the bed a few minutes in. Three hits in about 15 seconds, then it paused the print. It's tiny in the picture, and that's kind of the point. I'd rather it catch it there than after 40 minutes of air printing.
+
+**Evening:** this one's my favorite. I started the print over Tailscale from work, 20 miles from my printer. Some loose spaghetti started in that box area, and it paused right away, my phone buzzed, and the Govee app showed my room lights had gone red at home. I wasn't anywhere near it, and nothing got wrecked.
 
 More detail in [docs/results.md](docs/results.md).
 

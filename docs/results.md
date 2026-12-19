@@ -75,4 +75,12 @@ This one I didn't stage. A print started at 12:00, and about 3 minutes in a smal
 
 Those frames are early, small spaghetti, which is exactly what I want for the next model.
 
+![Real catch #1](images/real-catch-1.jpg)
+
+## The second real catch (Dec 18, evening, from work)
+
+I started a print remotely over Tailscale while I was at work, about 20 miles away. At 6:51 PM some loose strands started near the middle of the bed. It flagged them at 0.37, paused the print right away, sent the snapshot to my phone, and the Govee app showed the lights at home switched to the Mayday red. This is the whole reason I built it: nobody was home, and the print stopped before it turned into a nest.
+
+![Real catch #2](images/real-catch-2.jpg)
+
 [← Back to README](../README.md)
