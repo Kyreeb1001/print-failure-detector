@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Print Cat</title>
+<style>
+  /* OBS Browser Source: 560 x 240, transparent background */
+  html, body { margin:0; background:transparent; overflow:hidden; }
+  .panel { width:540px; margin:5px; box-sizing:border-box; padding:8px 14px 9px; border-radius:6px;
+           background:#1f2433; border:3px solid #121214; font-family:ui-monospace, Menlo, monospace; }
+  canvas { display:block; width:512px; height:192px; image-rendering:pixelated; }
+  .info { display:flex; justify-content:space-between; margin-top:4px; font-size:11px; font-weight:700; letter-spacing:.08em; }
+  #state { color:#fff3a6; } #detail { color:#ffffff; }
+  /* see-through mode: no panel, text gets a hard 1px dark outline (no blur) so it reads over any scene */
+  .panel.clear { background:transparent; border-color:transparent; }
+  .panel.clear .info span { text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
+</style>
+</head>
+<body>
+<div class="panel" id="panel">
+  <canvas id="c" width="256" height="96" aria-label="Print progress cat"></canvas>
+  <div class="info"><span id="state">PRINTING 0%</span><span id="detail"></span></div>
+</div>
+<script>
+// ================================================================
+// Print progress cat (placeholder: an original plump Russian Blue, green eyes, emerald scarf)
+// Runs along the line as the print goes, sleeps when it's done.
+// How it's drawn, every frame:
+//   1. the pose is drawn with smooth shapes on a small 256 x 96 canvas
+//   2. every pixel is snapped to the palette (crisp pixels, no blur)
+//   3. pixel-art shading is added: light on top, shadow underneath, dithered in between
+//   4. a 1-pixel outline goes around the cat
+//   5. it's shown 2x bigger
+//   demo mode (now): a fake print that goes through every state
+//   later: reads the real printer state from the Pi's status page
+// ================================================================
+const SHOW_PANEL = false;   // false = see-through (just the cat, line and text). true = navy panel behind it
+// where the Pi's status page is. '' (or ?pi= with nothing) = demo mode
+const PI_STATUS = new URLSearchParams(location.search).get('pi') ?? '';   // put your Pi here, e.g. 'http://<PI_IP>:8091/status', or add ?pi=... to the URL
+if (!SHOW_PANEL) document.getElementById('panel').classList.add('clear');
+
+const cv = document.getElementById('c'), out = cv.getContext('2d');
+const AW = 256, AH = 96, GROUND = 88, SC = 1.6;     // art canvas; poses are drawn 1.6x bigger
+const art = document.createElement('canvas'); art.width = AW; art.height = AH;
+const ctx = art.getContext('2d', { willReadFrequently: true });
+
+// Russian Blue coat: a 5-step ramp from deep shadow to silver tips
+const DEEP = '#454f65', SHADE = '#5c6880', FUR = '#7a879e', LIGHT = '#97a4ba', HI = '#bac7d9';
+const EAR = '#cf98aa', EYE = '#39d17a', EYE2 = '#1f9a55', PUPIL = '#0b130d', NOSE = '#9a7c92', WHITE = '#ffffff';
+const SCARF = '#1fbf6c', SCARF2 = '#118a4d';         // emerald scarf
+const OUTLINE = '#353c50', TRACK = '#3a4260', DONE = '#3ce6ff', ZZZ = '#fff3a6', BANG = '#ffd23f';
+const FAR = SHADE;                                  // legs on the far side are drawn darker
+const CAT = [DEEP, SHADE, FUR, LIGHT, HI, EAR, EYE, EYE2, PUPIL, NOSE, WHITE, SCARF, SCARF2];   // all count as "cat"
+const PALETTE = [...CAT, OUTLINE, TRACK, DONE, ZZZ, BANG].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+const I = Object.fromEntries([...CAT, OUTLINE, TRACK, DONE, ZZZ, BANG].map((c, i) => [c, i]));
+
+// ---------- drawing helpers ----------
+const ell = (x, y, rx, ry, c, rot = 0) => { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2); ctx.fill(); };
+function line(p, w, c) {
+  ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+  if (p.length === 4) ctx.lineTo(p[2], p[3]);
+  else if (p.length === 6) ctx.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+  else ctx.bezierCurveTo(p[2], p[3], p[4], p[5], p[6], p[7]);
+  ctx.stroke();
+}
+const tri = (p, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[2], p[3]); ctx.lineTo(p[4], p[5]); ctx.closePath(); ctx.fill(); };
+const dot = (x, y, c, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+
+// side head (faces right). eye: open | closed | wide | x
+function head(x, y, eye, tilt = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+  tri([-7.5, -3, -6, -14.5, -0.5, -6.5], FUR); tri([0, -7, 5.5, -14.5, 7, -3], FUR);   // big ears
+  tri([-6, -5, -5.5, -11.5, -2, -6.5], EAR); tri([1.5, -6.5, 5, -11.5, 5.5, -4], EAR);
+  ell(0, 0, 8.2, 7.2, FUR);
+  ell(6, 1.8, 3.5, 3.2, FUR);                                                          // muzzle
+  if (eye === 'open')   { ell(3.2, -1, 1.9, 1.7, EYE); dot(2, -0.4, EYE2, 3, 1); line([3.5, -2.2, 3.5, 0.4], 0.9, PUPIL); dot(2.4, -2, WHITE); }
+  if (eye === 'wide')   { ell(3.2, -1, 2.4, 2.4, EYE); ell(3.4, -0.8, 1, 1, PUPIL); dot(2.2, -2.5, WHITE); }
+  if (eye === 'closed') { line([1.5, -0.3, 4.8, -0.3], 1, DEEP); }
+  if (eye === 'x')      { line([2, -2.2, 4.4, 0.2], 0.9, DEEP); line([4.4, -2.2, 2, 0.2], 0.9, DEEP); }
+  dot(8.5, 0.5, NOSE, 1.5, 1);
+  ctx.restore();
+}
+// front-facing head (looking at chat)
+function faceHead(x, y, blink) {
+  ctx.save(); ctx.translate(x, y);
+  tri([-9, -2, -8, -16, -1.5, -6.5], FUR); tri([1.5, -6.5, 8, -16, 9, -2], FUR);
+  tri([-7.5, -4, -7, -12.5, -3, -6.5], EAR); tri([3, -6.5, 7, -12.5, 7.5, -4], EAR);
+  ell(0, 0, 9.5, 8, FUR); ell(0, 3, 6, 4.5, FUR);                                      // head + cheeks/muzzle
+  if (blink) { line([-6, 0, -2.5, 0.4], 1, DEEP); line([2.5, 0.4, 6, 0], 1, DEEP); }
+  else for (const ex of [-4, 4]) { ell(ex, 0, 2.2, 1.9, EYE); dot(ex - 1.5, 0.6, EYE2, 3, 1); line([ex, -1.4, ex, 1.4], 1, PUPIL); dot(ex - 1.2, -1.2, WHITE); }
+  dot(-0.7, 3, NOSE, 1.5, 1);
+  ctx.restore();
+}
+function scarf(x, y, t, speed, flap = 1) {          // emerald scarf, the end flutters
+  ell(x, y, 3, 4, SCARF, -0.3); dot(x - 1, y + 1, SCARF2, 2, 2);
+  const w = Math.sin(t * speed) * 1.8 * flap;
+  line([x - 1.5, y + 0.5, x - 5.5, y - 0.5 + w * .5, x - 10, y + w], 2, SCARF2);
+}
+function leg(x, y, ang, len, c, w = 4.2) {
+  const ex = x + Math.sin(ang) * len, ey = y + Math.cos(ang) * len;
+  line([x, y, ex, ey], w, c); ell(ex + 0.9, ey, 2.4, 1.5, c);
+}
+function zzz(t, x0, y0) {                           // pixel z's floating up
+  for (let i = 0; i < 3; i++) {
+    const k = (t * .4 + i / 3) % 1; if (k > .85) continue;
+    const zx = Math.round(x0 + k * 7), zy = Math.round(y0 - k * 12), n = k < .4 ? 2.5 : 3.2;
+    line([zx, zy, zx + n, zy, zx, zy + n, zx + n, zy + n], .9, ZZZ);
+  }
+}
+
+// ---------- poses (origin = ground under the cat, faces right, base units x SC) ----------
+const POSE = {
+  run(t) {                                          // plump gallop
+    const p = t * 2 * Math.PI * 2.4, s = Math.sin(p), bob = -Math.abs(Math.sin(p)) * 2;
+    ctx.translate(0, bob);
+    leg(8, -13, -s * .65 + .1, 12, FAR); leg(-10, -13, s * .7 - .1, 12, FAR);
+    line([-14, -18, -21, -22, -24, -31 + Math.sin(p * .5) * 2, -19, -37 + Math.sin(p * .5) * 3], 4, FUR);   // tail up
+    ell(-1, -18, 15, 8, FUR, -0.04); ell(9, -20, 7, 7, FUR);                            // body + chest
+    leg(11, -13, s * .65 + .1, 12, FUR); leg(-7, -13, -s * .7 - .1, 12, FUR);
+    scarf(12, -23, t, 16);
+    head(17, -29, (t % 3.2) < .12 ? 'closed' : 'open', Math.sin(p) * .04);
+  },
+  lie(t) {                                          // warming up: loaf, head up, slow blinks, tail flicks
+    const f = Math.sin(t * 2.6);
+    line([-16, -5, -21, -1, -8, -0.5, 4 + f, -1], 4, FUR);                              // tail wrapped along the floor
+    ell(-3, -9, 16, 9.5, FUR);                                                          // loaf body
+    line([5, -3, 15, -3], 3.8, FAR); ell(16, -3, 2.4, 1.5, FAR);                       // far front paw
+    ell(8, -12, 8, 8, FUR);                                                             // chest
+    line([8, -2, 18, -2], 4.2, FUR); ell(19, -2, 2.4, 1.5, FUR);                       // front paw
+    scarf(10, -19, t, 3, .4);
+    faceHead(11, -27, (t % 4) < .25);
+  },
+  sit(t) {                                          // paused: sits and looks at chat
+    const f = Math.sin(t * 3);
+    ell(-3, -9, 10, 9, FUR);                                                            // haunch
+    ell(1, -15, 11.5, 14, FUR);                                                         // body
+    ell(3, -22, 8.5, 8, FUR);                                                           // chest
+    leg(1, -11, 0, 9, FUR, 4.2); leg(6, -11, 0, 9, FUR, 4.2);
+    line([-10, -2, 0, -0.5, 14, -1, 19 + f, -5 + f * 1.5], 4, FUR);                   // tail around the front, tip flicks
+    scarf(3, -29, t, 3, .4);
+    faceHead(3, -37, (t % 3.5) < .15);
+  },
+  panic(t) {                                        // Mayday: arched back, fur on end, puffed tail
+    ctx.translate(Math.round(Math.sin(t * 60)), 0);
+    for (let i = 0; i < 8; i++) { const a = i / 7 * Math.PI; line([-10 + i * 2.8, -25 - Math.sin(a) * 7, -10.5 + i * 2.8, -29 - Math.sin(a) * 8], 1.6, FUR); }
+    line([-13, -20, -19, -31, -15, -45], 8, FUR);
+    leg(-9, -16, 0, 16, FAR); leg(8, -16, 0, 16, FAR);
+    ctx.fillStyle = FUR; ctx.beginPath(); ctx.ellipse(0, -17, 14, 11, 0, Math.PI, 0); ctx.fill();
+    ell(0, -17, 14, 5, FUR);
+    leg(-6, -16, 0, 16, FUR); leg(11, -16, 0, 16, FUR);
+    scarf(10, -24, t, 30);
+    head(18, -29, 'wide');
+    dot(28, -41 + Math.round(Math.sin(t * 20)), BANG, 2, 5); dot(28, -34 + Math.round(Math.sin(t * 20)), BANG, 2, 2);
+  },
+  sleep(t) {                                        // done: curled up, breathing
+    const br = 1 + Math.sin(t * 2.2) * .05;
+    ctx.save(); ctx.translate(0, -9); ctx.scale(1, br); ell(0, 0, 17, 9.5, FUR); ctx.restore();
+    line([-16, -4, -19, -0.5, -4, 0, 13, -1], 4, FUR);                                  // tail wrapped around the front
+    scarf(9, -11, t, 2, .3);
+    head(13, -11, 'closed', 0.3);
+    zzz(t, 20, -18);
+  },
+  flop(t) {                                         // cancelled: on its side, dazed
+    const tw = Math.sin(t * 7) * .06;
+    line([-16, -4, -22, -3, -28, -5], 4, FUR);
+    ell(0, -6, 16, 6.5, FUR);
+    leg(-6, -4, 1.45 + tw, 11, FAR); leg(-3, -4, 1.6 - tw, 11, FUR);
+    leg(7, -4, 1.45 - tw, 10, FAR); leg(10, -4, 1.6 + tw, 10, FUR);
+    scarf(12, -8, t, 2, .3);
+    head(20, -7, 'x', 0.35);
+  },
+};
+
+// ---------- pixel pass: snap colors, shade, outline ----------
+const idx = new Int16Array(AW * AH), shaded = new Int16Array(AW * AH);
+const depth = new Float32Array(AW * AH), soft = new Float32Array(AW * AH);
+const RGB = PALETTE;
+function pixelate() {
+  const img = ctx.getImageData(0, 0, AW, AH), d = img.data;
+  // 1. snap every pixel to the nearest palette color (-1 = empty)
+  for (let j = 0, i = 0; j < idx.length; j++, i += 4) {
+    if (d[i + 3] < 110) { idx[j] = -1; continue; }
+    let best = 0, bd = 1e9;
+    for (let k = 0; k < RGB.length; k++) {
+      const c = RGB[k], dist = (d[i] - c[0]) ** 2 + (d[i + 1] - c[1]) ** 2 + (d[i + 2] - c[2]) ** 2;
+      if (dist < bd) { bd = dist; best = k; }
+    }
+    idx[j] = best;
+  }
+  const isCat = (x, y) => x >= 0 && y >= 0 && x < AW && y < AH && idx[y * AW + x] >= 0 && idx[y * AW + x] < CAT.length;
+  // 2. shading on the coat, light from above: in each column, find where the cat starts and ends,
+  //    and how far down each pixel is (0 = top, 1 = bottom). Smooth that sideways so heads and bodies
+  //    blend without seams, then color it: silver tips, light, mid, shadow, deep shadow.
+  //    Pixels near a band edge alternate (checkerboard dither) so the bands blend like hand-shaded pixel art.
+  const BANDS = [[.10, I[HI]], [.30, I[LIGHT]], [.60, I[FUR]], [.84, I[SHADE]], [1.01, I[DEEP]]];
+  for (let j = 0; j < idx.length; j++) { shaded[j] = idx[j]; depth[j] = -1; }
+  for (let x = 0; x < AW; x++) {
+    let y = 0;
+    while (y < AH) {
+      if (!isCat(x, y)) { y++; continue; }
+      let y2 = y; while (y2 < AH && isCat(x, y2)) y2++;            // one vertical run of cat: y .. y2-1
+      const L = y2 - y;
+      for (let k = 0; k < L; k++) depth[(y + k) * AW + x] = L < 6 ? .15 + (k + .5) / L * .8 : (k + .5) / L;
+      y = y2;
+    }
+  }
+  for (let y = 0; y < AH; y++) for (let x = 0; x < AW; x++) {      // sideways smoothing (5 pixels wide)
+    const j = y * AW + x; if (depth[j] < 0) continue;
+    let sum = 0, n = 0;
+    for (let dx = -2; dx <= 2; dx++) { const v = x + dx >= 0 && x + dx < AW ? depth[j + dx] : -1; if (v >= 0) { sum += v; n++; } }
+    soft[j] = sum / n;
+  }
+  for (let y = 0; y < AH; y++) for (let x = 0; x < AW; x++) {
+    const j = y * AW + x, c = idx[j];
+    if (c !== I[FUR] && c !== I[SHADE]) continue;                    // only the coat (not eyes, scarf, ears)
+    const r = soft[j] + (c === I[SHADE] ? .25 : 0);                  // far legs sit deeper in shadow
+    const dith = ((x + y) & 1) ? .05 : -.05;                         // checkerboard nudge near band edges
+    let band = BANDS.length - 1;
+    for (let b = 0; b < BANDS.length; b++) if (r + dith < BANDS[b][0]) { band = b; break; }
+    shaded[j] = BANDS[band][1];
+    if (!isCat(x + 1, y) && band < 3) shaded[j] = I[SHADE];          // right edge: a touch of shadow
+  }
+  // 3. write the pixels, with a 1-pixel outline around the cat
+  for (let y = 0; y < AH; y++) for (let x = 0; x < AW; x++) {
+    const j = y * AW + x, i = j * 4;
+    let c = shaded[j];
+    if (c < 0 && (isCat(x - 1, y) || isCat(x + 1, y) || isCat(x, y - 1) || isCat(x, y + 1))) c = I[OUTLINE];
+    if (c < 0) { d[i + 3] = 0; continue; }
+    d[i] = RGB[c][0]; d[i + 1] = RGB[c][1]; d[i + 2] = RGB[c][2]; d[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ---------- state from the printer ----------
+// status codes: 13 printing, 5/6 paused, 9 done, 8 cancelled, 14 error, 1/16/20/21 prep, 0 idle
+function poseFor(s) {
+  if (s.mayday) return 'panic';
+  if (s.status === 13) return 'run';
+  if (s.status === 5 || s.status === 6) return 'sit';
+  if (s.status === 8 || s.status === 14) return 'flop';
+  if ([1, 16, 20, 21].includes(s.status)) return 'lie';
+  return 'sleep';                                    // done, or idle = napping
+}
+const X0 = 46, X1 = AW - 52;                         // where the cat can be
+let catX = X0;                                       // eased so it glides, never jumps
+function render(s, t) {
+  const pose = poseFor(s);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, AW, AH);
+  ctx.save(); ctx.translate(Math.round(catX), GROUND); ctx.scale(SC, SC); POSE[pose](t / 1000); ctx.restore();
+  catX += (X0 + (X1 - X0) * s.pct / 100 - catX) * .12;
+  ctx.fillStyle = TRACK; ctx.fillRect(6, GROUND + 3, AW - 12, 2);                       // progress line
+  ctx.fillStyle = DONE;  ctx.fillRect(6, GROUND + 3, Math.round((AW - 12) * s.pct / 100), 2);
+  pixelate();
+  out.imageSmoothingEnabled = false; out.clearRect(0, 0, cv.width, cv.height); out.drawImage(art, 0, 0);
+  const pct = Math.round(s.pct);
+  document.getElementById('state').textContent = s.offline ? 'PI OFFLINE · NAPPING' : {
+    run: `PRINTING ${pct}%`, sit: `PAUSED ${pct}%`, panic: `MAYDAY! ${pct}%`, lie: 'WARMING UP', flop: 'CANCELLED',
+    sleep: s.status === 9 ? 'DONE · ZZZ' : 'IDLE · NAPPING' }[pose];
+  document.getElementById('detail').textContent = s.layer && ![0, 7, 8].includes(s.status)
+    ? `LAYER ${s.layer}/${s.layers}${s.minLeft != null && s.status === 13 ? ` · ${s.minLeft} MIN LEFT` : ''}` : '';
+}
+
+// ---------- demo mode: a fake print, start to finish ----------
+const DEMO = [   // [seconds, status, pct from, pct to, mayday]
+  [4, 16, 0, 0], [9, 13, 0, 45], [3, 6, 45, 45], [6, 13, 45, 70], [2.5, 13, 70, 70, true],
+  [7, 13, 70, 100], [7, 9, 100, 100], [3, 8, 100, 100],
+];
+const DEMO_LEN = DEMO.reduce((a, d) => a + d[0], 0);
+function demoState(t) {
+  let s = (t / 1000) % DEMO_LEN;
+  for (const [dur, status, a, b, mayday] of DEMO) {
+    if (s < dur) { const pct = a + (b - a) * s / dur, layer = Math.max(1, Math.round(480 * pct / 100));
+      return { status, pct, mayday: !!mayday, layer, layers: 480, minLeft: status === 13 ? Math.round(62 * (1 - pct / 100)) : null }; }
+    s -= dur;
+  }
+}
+
+// ---------- live mode: read the Pi's status page every 1.5 s ----------
+let live = { status: 0, pct: 0 }, fails = 0;
+async function poll() {
+  try {
+    const d = await (await fetch(PI_STATUS, { cache: 'no-store' })).json();
+    fails = 0;
+    live = d.age > 30 ? { offline: true, status: 0, pct: 0 } : {
+      status: d.status, mayday: d.mayday, layer: d.layer, layers: d.layers, minLeft: d.min_left,
+      pct: d.pct != null ? d.pct : d.status === 9 ? 100 : 0 };
+  } catch (e) { if (++fails >= 2) live = { offline: true, status: 0, pct: 0 }; }
+}
+if (PI_STATUS) { poll(); setInterval(poll, 1500); }
+
+const still = matchMedia('(prefers-reduced-motion: reduce)');   // reduced motion: still poses
+function loop(now) { render(PI_STATUS ? live : demoState(now), still.matches ? 0 : now); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

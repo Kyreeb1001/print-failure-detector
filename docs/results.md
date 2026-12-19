@@ -8,6 +8,7 @@ Here's everything I tested and how it went, in order.
 |---|---|---|---|---|
 | v1 | 3d-print-defect | 331 / 93, 4 classes | 29 (stopped early) | 0.003 |
 | v2 | spaghetti-segmentation v31 | 2,628 / 300, 1 class | 60 (4.7 h on my M3) | 0.601 |
+| v3 | v2's data plus my own labeled failure frames | | | 0.828 on my own frames (v2 got 0.486 on those) |
 
 v1 basically learned nothing. When I looked at the training images, the labels were all over the place: big spaghetti messes with a tiny box in one corner, boxes around normal first layers, and only a few hundred images split across four classes. The code and setup were fine. It was the data.
 
@@ -51,5 +52,35 @@ So I added a `tune` command that scores every saved frame once, then replays dif
 The cutoff was the problem. Fail #2's thin strands scored around 0.3 to 0.4, right under my 0.4 line. So I went back to the 5,369 clean frames from the night before and ran `tune` on them too. At 0.3, only one frame out of all of them even scored that high, and nothing came close to an alert. At 0.25 it would have cried wolf once, at 8 PM. So 0.3 with 3 of the last 6 checks is the new default.
 
 Even then, it caught fail #2 about 5 and a half minutes in, which is too slow. That's what v3 is for: I'll label my own failure frames from these tests and train on them, so it learns what thin spaghetti looks like on my printer specifically.
+
+## v3: training on my own printer
+
+So I labeled my failure frames from these tests, added them to v2's dataset, and trained v3. On my own printer's frames:
+
+| Model | mAP50 | Recall |
+|---|---|---|
+| v2 | 0.486 | 0.40 |
+| v3 | 0.828 | 0.80 |
+
+Recall is the one I care about, since it's how much of the spaghetti it actually finds, and it doubled. Replaying the fail #2 frames, v3 alerts 37 seconds in instead of 5 and a half minutes. It's been the live model on the Pi since Dec 16.
+
+## The first real catch (Dec 18)
+
+This one I didn't stage. A print started at 12:00, and about 3 minutes in a small blob of spaghetti showed up on the right side of the bed.
+
+- 12:04:20 first hit (0.49), then 0.32 and 0.35 → 3 of the last 6 → Mayday at 12:04:35
+- Print paused at 12:04:41, about 20 seconds after the first hit
+- The snapshot box was right on the real spaghetti, not a false alarm
+- I resumed it to see what happened and it didn't alert again, then I cancelled it
+
+Those frames are early, small spaghetti, which is exactly what I want for the next model.
+
+![Real catch #1](images/real-catch-1.jpg)
+
+## The second real catch (Dec 18, evening, from work)
+
+I started a print remotely over Tailscale while I was at work, about 20 miles away. At 6:51 PM some loose strands started near the middle of the bed. It flagged them at 0.37, paused the print right away, sent the snapshot to my phone, and the Govee app showed the lights at home switched to the Mayday red. This is the whole reason I built it: nobody was home, and the print stopped before it turned into a nest.
+
+![Real catch #2](images/real-catch-2.jpg)
 
 [← Back to README](../README.md)

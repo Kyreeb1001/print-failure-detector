@@ -7,7 +7,8 @@ These are the numbers the printer reports as `PrintInfo.Status` (from `centauri 
 | 0 | Idle | ✅ |
 | 1 | Prep (homing / leveling) | ✅ during start |
 | 5 | Pausing | ✅ right after Pause |
-| 6 | Paused | documented |
+| 6 | Paused | ✅ after an auto-pause |
+| 7 | Stopping | ✅ right after Cancel |
 | 8 | Stopped | ✅ after Cancel |
 | 9 | Completed | documented |
 | **13** | **Printing** | ✅ |
@@ -21,6 +22,7 @@ Centauri Carbon 2 adds 27 (switching filament), 28 (filament load complete), 29 
 Observed sequences:
 - **Start:** 16 → 1 → 16 → 20 → 16 → 20 → 1 → 21 → 16 → **13**
 - **Pause / resume:** 13 → 5 → … → 20 → 13
-- **Cancel:** → 8
+- **Auto-pause (Dec 18):** 13 → 5 → 6
+- **Cancel:** 7 → 8 → 0
 
 [← Back to README](../README.md)

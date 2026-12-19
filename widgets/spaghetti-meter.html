@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spaghetti-O-Meter</title>
+<style>
+  /* OBS Browser Source: 380 x 130, transparent background */
+  html, body { margin:0; background:transparent; overflow:hidden; }
+  .panel { width:360px; margin:5px; box-sizing:border-box; padding:10px 12px; border-radius:6px;
+           background:#1f2433; border:3px solid #121214; color:#fff; font:700 11px/1.3 ui-monospace, Menlo, monospace; letter-spacing:.08em; }
+  .panel.clear { background:transparent; border-color:transparent; }
+  .panel.clear .t { text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
+  .top { display:flex; justify-content:space-between; align-items:baseline; }
+  #title { color:#fff3a6; } #state { color:#3ce6ff; }
+  .mid { display:flex; align-items:center; gap:10px; margin:6px 0; }
+  #pct { font-size:26px; width:78px; color:#fff; }
+  .bar { position:relative; flex:1; display:grid; grid-template-columns:repeat(20, 1fr); gap:2px; height:16px;
+         padding:2px; background:#121214; border-radius:2px; }
+  .bar i { background:#2a3047; border-radius:1px; }
+  .bar i.on { background:#3ce6ff; } .bar i.on.hot { background:#ff5cb8; }
+  .cut { position:absolute; top:-4px; bottom:-4px; width:2px; background:#fff3a6; }
+  .pips { display:flex; align-items:center; gap:6px; }
+  .pip { width:12px; height:12px; border-radius:50%; background:#2a3047; border:2px solid #121214; box-sizing:border-box; }
+  .pip.hit { background:#ff5cb8; }
+  #need { margin-left:4px; color:#e6dfcf; }
+  .mayday #pct, .mayday #state { color:#ff5cb8; }
+  .off .mid, .off .pips { opacity:.35; }
+</style>
+</head>
+<body>
+<div class="panel" id="panel">
+  <div class="top"><span class="t" id="title">SPAGHETTI-O-METER</span><span class="t" id="state">DEMO</span></div>
+  <div class="mid">
+    <span class="t" id="pct">0%</span>
+    <div class="bar" id="bar" aria-hidden="true"></div>
+  </div>
+  <div class="pips"><span class="t">MAYDAY</span><span id="pips" class="pips"></span><span class="t" id="need"></span></div>
+</div>
+<script>
+// ================================================================
+// Spaghetti-O-Meter: the detector's live confidence + how close it is to Mayday.
+// Reads the Pi's status page. PI_STATUS = '' (or ?pi= with nothing) = demo mode.
+// ================================================================
+const PI_STATUS = new URLSearchParams(location.search).get('pi') ?? '';   // put your Pi here, e.g. 'http://<PI_IP>:8091/status', or add ?pi=... to the URL
+const SHOW_PANEL = false;   // false = see-through. true = navy panel behind it
+const BAR_MAX = 0.6;        // the bar fills at 60% confidence, so the 30% cutoff sits in the middle
+const $ = id => document.getElementById(id);
+if (!SHOW_PANEL) $('panel').classList.add('clear');
+
+for (let i = 0; i < 20; i++) $('bar').appendChild(document.createElement('i'));
+const cut = document.createElement('span'); cut.className = 'cut'; $('bar').appendChild(cut);
+
+function draw(d) {
+  const conf = d.printing ? d.conf || 0 : 0, cutoff = d.cutoff || 0.3;
+  $('pct').textContent = d.printing ? `${Math.round(conf * 100)}%` : '--';
+  const lit = Math.round(Math.min(1, conf / BAR_MAX) * 20), cutSeg = cutoff / BAR_MAX * 20;
+  [...$('bar').children].forEach((seg, i) => { if (seg.tagName === 'I') { seg.classList.toggle('on', i < lit); seg.classList.toggle('hot', i >= cutSeg); } });
+  cut.style.left = `calc(${cutoff / BAR_MAX * 100}% - 1px)`;
+  // one pip per check in the window; pink = that check saw spaghetti
+  const recent = d.recent || [], win = d.window || 6, need = d.need || 3, hits = recent.filter(Boolean).length;
+  $('pips').innerHTML = '';
+  for (let i = 0; i < win; i++) { const p = document.createElement('span'); p.className = 'pip' + (recent[recent.length - win + i] ? ' hit' : ''); $('pips').appendChild(p); }
+  $('need').textContent = d.mayday ? 'TRIGGERED' : d.printing ? `${hits} OF ${need}` : '';
+  $('state').textContent = d.offline ? 'PI OFFLINE' : d.mayday ? 'MAYDAY!' : d.printing ? 'WATCHING' : (d.state || 'IDLE').toUpperCase();
+  $('panel').classList.toggle('mayday', !!d.mayday);
+  $('panel').classList.toggle('off', !d.printing && !d.mayday);
+}
+
+// ---- live: read the Pi every 1.5 s
+let fails = 0;
+async function poll() {
+  try {
+    const r = await fetch(PI_STATUS, { cache: 'no-store' }); const d = await r.json();
+    fails = 0; draw(d.age > 30 ? { offline: true } : d);
+  } catch (e) { if (++fails >= 2) draw({ offline: true }); }
+}
+
+// ---- demo: small flickers, then a failure builds up to Mayday and resets
+let demoRecent = [];
+function demo() {
+  const t = (Date.now() / 1000) % 40, spike = t > 24 && t < 33;
+  const conf = spike ? 0.25 + Math.random() * 0.25 : Math.random() < .15 ? Math.random() * 0.12 : 0;
+  demoRecent.push(conf >= 0.3); demoRecent = demoRecent.slice(-6);
+  const mayday = demoRecent.filter(Boolean).length >= 3;
+  if (mayday && t > 31) demoRecent = [];
+  draw({ printing: true, conf, recent: demoRecent, need: 3, window: 6, cutoff: 0.3, mayday, state: 'printing' });
+}
+
+if (PI_STATUS) { poll(); setInterval(poll, 1500); } else { demo(); setInterval(demo, 1000); }
+</script>
+</body>
+</html>

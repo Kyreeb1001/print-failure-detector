@@ -8,8 +8,9 @@ Everything I actually run, in one place.
 | Command | What it does |
 |---|---|
 | `watch` | Live mode (what the service runs) |
-| `status` | Printer state, e.g. `idle (0)` |
+| `status` | Printer state, e.g. `idle (0)`, plus progress and the raw numbers the printer reports |
 | `obs-test` | Switches OBS to Mayday once (tests the link and password) |
+| `alert-test` | Sends a test push to your phone, plus the newest Mayday snapshot if there is one (needs `NTFY_TOPIC`) |
 | `test <folder>` | Runs the model over saved frames; hits saved to `<PRINT_WATCH_DIR>/hits/` |
 | `tune <folder> [...]` | Scores frames once (cached), then replays cutoffs 0.25-0.4 × rules 3/4, 3/6, 3/8, 4/8 and shows when each would alert |
 
@@ -22,9 +23,12 @@ Everything I actually run, in one place.
 | `--cooldown` | 600 | seconds before alerting again |
 | `--save-every` | 10 | save a frame every N s while printing (0 = off) |
 | `--no-pause` / `--no-obs` | | skip pausing / skip OBS |
-| `--model` | `~/print-watch/model-v2.pt` | weights file |
+| `--model` | `~/print-watch/model-v3.pt` | weights file |
 
 Change the service's options in `ExecStart`, then `sudo systemctl daemon-reload && sudo systemctl restart print-detect`.
+
+## Status page
+While `watch` runs: `curl http://<PI_IP>:8091/status` (change the port with `STATUS_PORT`). It's read-only. If the port is busy, the log says `status page off` and watching keeps going without it.
 
 ## Service
 ```bash

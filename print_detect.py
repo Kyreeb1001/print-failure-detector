@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """
-
 # ==========================================================================
 # LEARNING BRANCH: same code that runs on my Pi, plus study comments.
 #   # ->  what the next bit does
@@ -11,12 +10,12 @@ Print-failure detector for the Pi (runs the model trained on the Mac).
 
 Test a folder of saved frames:
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py test /media/Storage/print-watch/frames/2026-12-16/unlabeled
-  options: --model ~/print-watch/model-v2.pt  --conf 0.3
+  options: --model ~/print-watch/model-v3.pt  --conf 0.3
 Frames with detections are saved with boxes drawn to
   /media/Storage/print-watch/hits/<folder name>/
 
 Watch live: only while the printer is actually printing (status 13), checks the
-camera every few seconds. When 3 of the last 4 checks see spaghetti it PAUSES the
+camera every few seconds. When 3 of the last 6 checks see spaghetti it PAUSES the
 print, switches OBS on the Mac to the Mayday scene (the light macro does the
 lights) and saves a snapshot. While printing it also saves a frame every 10 s
 for training (replaces the old collector).
@@ -30,11 +29,21 @@ Printer status / pause test:
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py status
 Test only the OBS connection (switches to Mayday once):
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py obs-test
+Test the phone alert (ntfy: sends a test push, plus the newest alert snapshot if there is one):
+  ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py alert-test
 
 Settings are read from /etc/print-watch.env automatically (or the environment):
   PRINTER_CAM_URL, PRINTER_HOST (default: the camera URL's IP),
   OBS_HOST (the Mac's IP), OBS_PORT (4455), OBS_WS_PASSWORD,
-  MAYDAY_SCENE (default "Mayday": capitals, spaces and <> are ignored)
+  MAYDAY_SCENE (default "Mayday": capitals, spaces and <> are ignored),
+  NTFY_TOPIC (optional: phone push with the snapshot on MAYDAY via the ntfy app),
+  NTFY_SERVER (default https://ntfy.sh),
+  STATUS_PORT (default 8091: the read-only status page for the OBS widgets)
+
+While watching, a small read-only status page runs on the home network:
+  http://<this Pi>:8091/status  (JSON: printer state, progress, live confidence, last checks)
+The Spaghetti-O-Meter and print-cat widgets in OBS read it. If the port is busy, the
+watcher keeps going without it.
 """
 # -> Only built-in Python modules up here. The heavy stuff (ultralytics,
 #    obsws_python, json) gets imported inside the function that needs it.
@@ -70,10 +79,10 @@ def load_env_file():
 
 load_env_file()
 # -> These run once, the moment the script starts.
-# Q: DEFAULT_MODEL still says model-v2. So how is the service running v3?
-#    (Look at ExecStart in print-detect.service.)
+# Q: DEFAULT_MODEL used to say model-v2 while the Pi ran v3. How?
+#    (Look at ExecStart in print-detect.service. Now the default is v3 too.)
 HOME = Path.home()
-DEFAULT_MODEL = HOME / "print-watch" / "model-v2.pt"
+DEFAULT_MODEL = HOME / "print-watch" / "model-v3.pt"
 BASE = Path(os.environ.get("PRINT_WATCH_DIR", "/media/Storage/print-watch"))
 
 
@@ -191,12 +200,48 @@ def obs_mayday():
         return False
 
 
+# -> NEW (Dec 18): sends the Mayday snapshot to my phone through ntfy. It's
+#    just an HTTP PUT to ntfy.sh/<topic>, with the photo as the body.
+# Q: The topic name is the only thing protecting this. Why did I make it
+#    long and random instead of something like kai-print?
+# Q: Why ASCII-only in the Title/Message headers? (What are HTTP headers allowed to hold?)
+def phone_alert(text, image=None, title="MAYDAY", priority="urgent", tags="rotating_light"):
+    """Send a push to my phone through ntfy (topic from NTFY_TOPIC), optionally with a snapshot.
+    Header values must be plain ASCII (no emoji): the tag adds the emoji on the phone.
+    Returns True if it worked."""
+    topic = os.environ.get("NTFY_TOPIC")
+    if not topic:
+        return False  # not set up: stay quiet
+    url = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/") + "/" + topic
+    headers = {"Title": title, "Priority": priority, "Tags": tags}
+    try:
+        import requests  # comes with ultralytics
+        if image and Path(image).exists():
+            headers.update({"Filename": Path(image).name, "Message": text})
+            with open(image, "rb") as f:
+                r = requests.put(url, data=f, headers=headers, timeout=15)
+        else:
+            r = requests.post(url, data=text.encode(), headers=headers, timeout=15)
+        if r.status_code < 300:
+            log("phone alert sent")
+            return True
+        log(f"phone alert failed (HTTP {r.status_code})")
+    except Exception as e:
+        log(f"phone alert failed ({e.__class__.__name__})")
+    return False
+
+
 # Centauri Carbon print states (PrintInfo.Status over SDCP, via pycentauri)
 # -> Status codes from my printer-status-codes note.
 # Q: Why only watch at 13 and not during prep (1, 16, 20)? What would the camera
 #    see during homing and leveling?
 PRINTING = 13
-STATE_NAMES = {0: "idle", 6: "paused", 8: "stopped", 9: "completed", 13: "printing", 14: "error"}
+STATE_NAMES = {0: "idle", 1: "preparing", 5: "pausing", 6: "paused", 7: "stopping", 8: "stopped",
+               9: "completed", 13: "printing", 14: "error", 16: "preparing", 20: "preparing", 21: "preparing"}
+# -> NEW (Dec 19): settings for the status page the OBS widgets read.
+STATUS_PORT = int(os.environ.get("STATUS_PORT", 8091))
+LOW_CONF = 0.05   # the model reports scores down to this, so the meter can show small flickers.
+                  # Alerts still only count scores at or above --conf.
 
 
 def printer_host():
@@ -223,19 +268,107 @@ def centauri(*args, timeout=15):
         return False, str(e)
 
 
-def printer_status():
-    """PrintInfo.Status as a number, or None if the printer can't be reached."""
+# -> Asks the printer for everything (PrintInfo), not just the status number,
+#    so the status page can show progress and layers too.
+def printer_info():
+    """The printer's PrintInfo (status, layers, times) as a dict, or None if it can't be reached."""
     import json
     ok, out = centauri("status", "--json")
     if not ok:
         return None
     try:
-        return int(json.loads(out)["PrintInfo"]["Status"])
+        info = json.loads(out)["PrintInfo"]
+        info["Status"] = int(info["Status"])
+        return info
     except Exception:
         return None
 
 
 # Q: Why wait 3 s and re-check the status instead of trusting `ok` from the command?
+def printer_status():
+    """PrintInfo.Status as a number, or None if the printer can't be reached."""
+    info = printer_info()
+    return info["Status"] if info else None
+
+
+# -> Turns the printer's raw numbers into % done, layer, and minutes left.
+# Q: Why guess that ticks are milliseconds when TotalTicks > 360000?
+#    (360000 seconds would be a 100-hour print.)
+def progress(info):
+    """(percent, layer, total layers, minutes left) from PrintInfo; None where the printer doesn't say."""
+    if not info:
+        return None, None, None, None
+    num = lambda name: info[name] if isinstance(info.get(name), (int, float)) else None
+    layer, layers, pct = num("CurrentLayer"), num("TotalLayer"), num("Progress")
+    if pct is None and layer is not None and layers:
+        pct = 100 * layer / layers
+    cur, tot, left = num("CurrentTicks"), num("TotalTicks"), None
+    if cur is not None and tot:
+        secs = (tot - cur) / (1000 if tot > 360000 else 1)   # ticks may be ms or s: huge numbers = ms
+        left = max(0, round(secs / 60))
+    return pct, layer, layers, left
+
+
+# -> A whiteboard both threads share: watch() writes on it, the status page reads it.
+# Q: Why does it need a lock? What could go wrong if the web page read
+#    the dict halfway through watch() updating it?
+class Board:
+    """What the status page shows. watch() updates it, the web server only reads it."""
+
+    def __init__(self, **start):
+        import threading
+        self.lock = threading.Lock()
+        self.data = {"status": None, "state": "starting", "printing": False, "conf": 0.0, "recent": [],
+                     "need": 3, "window": 6, "cutoff": 0.3, "alert_t": None,
+                     "pct": None, "layer": None, "layers": None, "min_left": None, **start}
+
+    def update(self, **changes):
+        with self.lock:
+            self.data.update(changes, t=time.time())
+
+    def snapshot(self):
+        with self.lock:
+            d = dict(self.data)
+        d["mayday"] = bool(d["alert_t"]) and time.time() - d["alert_t"] < 30   # widgets panic for 30 s
+        d["age"] = round(time.time() - d.get("t", time.time()), 1)
+        return d
+
+
+# -> A tiny web server on its own thread, so serving the page never slows down watching.
+#    It only answers GET, so nothing on my network can change anything through it.
+# Q: Why `Access-Control-Allow-Origin: *`? (Where do the OBS widgets load from?)
+# Q: If port 8091 is taken, why log and move on instead of crashing?
+def start_status_page(board, port):
+    """Read-only JSON page on the home network for the OBS widgets. Never stops the watcher."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?")[0] not in ("/", "/status"):
+                self.send_error(404)
+                return
+            body = json.dumps(board.snapshot()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")   # the widgets run in OBS on the Mac
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):   # don't fill the journal with every poll
+            pass
+
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    except OSError as e:
+        log(f"status page off: port {port} is busy ({e.strerror}). Set STATUS_PORT in /etc/print-watch.env")
+        return
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log(f"status page on port {port}: http://<this Pi>:{port}/status")
+
+
 def pause_print():
     ok, out = centauri("print", "pause", "--enable-control")
     time.sleep(3)
@@ -270,6 +403,8 @@ def watch(a):
     never = float("-inf")
     last_alert, last_save, fails = never, never, 0
     state, last_state_check = None, never
+    board = Board(need=need, window=window, cutoff=conf)
+    start_status_page(board, STATUS_PORT)
     log(f"watching: every {every:g} s while printing, alert when {need} of the last {window} "
         f"checks see spaghetti (conf {conf}); pause {'on' if use_pause else 'off'}, "
         f"OBS {'on' if use_obs else 'off'}, saving frames every {save_every:g} s")
@@ -279,13 +414,18 @@ def watch(a):
         # Q: The camera gets checked every 5 s but the printer only every 15 s. Why ask it less often?
         if t0 - last_state_check >= 15:
             last_state_check = t0
-            new = printer_status()
+            info = printer_info()
+            new = info["Status"] if info else None
             if new != state:
                 log(f"printer: {STATE_NAMES.get(new, new) if new is not None else 'unreachable'}")
                 # Q: Why wipe the recent hits as soon as the printer stops printing?
                 if new != PRINTING:
                     recent.clear()
             state = new
+            pct, layer, layers, left = progress(info)
+            board.update(status=new, state=STATE_NAMES.get(new, str(new)) if new is not None else "unreachable",
+                         printing=new == PRINTING, pct=pct, layer=layer, layers=layers, min_left=left,
+                         **({} if new == PRINTING else {"conf": 0.0, "recent": []}))
         if state != PRINTING:
             time.sleep(every)
             continue
@@ -312,12 +452,16 @@ def watch(a):
         #    What would I need to turn the bytes into an image first?
         tmp = alerts / "_latest.jpg"
         tmp.write_bytes(jpg)
-        r = model.predict(str(tmp), conf=conf, imgsz=640, device="cpu", verbose=False)[0]
-        hit = len(r.boxes) > 0
+        # -> NEW: the model reports scores down to 0.05 so the meter can show small flickers,
+        #    but only scores at or above the real cutoff (0.3) count as a hit.
+        # Q: Before this change, why did the meter sit at 0% until something crossed 0.3?
+        r = model.predict(str(tmp), conf=min(conf, LOW_CONF), imgsz=640, device="cpu", verbose=False)[0]
+        best = max((float(c) for c in r.boxes.conf), default=0.0)   # strongest score, even small ones
+        hit = best >= conf                                           # only these count toward Mayday
         recent.append(hit)
+        board.update(conf=round(best, 3), recent=list(recent))
         if hit:
-            log(f"spaghetti seen (conf {max(float(c) for c in r.boxes.conf):.2f}), "
-                f"{sum(recent)}/{len(recent)} recent checks")
+            log(f"spaghetti seen (conf {best:.2f}), {sum(recent)}/{len(recent)} recent checks")
         # 4) confirmed: pause, Mayday, snapshot
         # -> sum() works on True/False because True counts as 1.
         # Q: With every=5 and need=3, what's the fastest an alert can fire after
@@ -325,13 +469,23 @@ def watch(a):
         if sum(recent) >= need and t0 - last_alert > cooldown:
             last_alert = t0
             snap = alerts / f"{now:%Y-%m-%d_%H%M%S}.jpg"
-            r.save(filename=str(snap))
+            try:
+                shown = r[r.boxes.conf >= conf]   # draw only the boxes that counted, not the small flickers
+            except Exception:
+                shown = r
+            shown.save(filename=str(snap))
+            board.update(alert_t=time.time())
             log(f"MAYDAY: print failure confirmed. Snapshot: {snap}")
-            if use_pause:
-                pause_print()
+            paused = pause_print() if use_pause else None
             if use_obs:
                 obs_mayday()
+            conf_now = best
+            status = ("print PAUSED" if paused else
+                      "pause FAILED, check the printer!" if paused is False else "auto-pause is off")
+            phone_alert(f"Spaghetti on the Centauri at {now:%H:%M:%S} "
+                        f"(conf {conf_now:.2f}, {sum(recent)}/{len(recent)} checks). {status}", snap)
             recent.clear()
+            board.update(recent=[])
             last_state_check = never  # re-read the state right away
         # Q: Why subtract how long this lap took? And what does max(0.0, ...) stop from happening?
         time.sleep(max(0.0, every - (time.time() - t0)))
@@ -421,6 +575,12 @@ def main(a):
             log("stopped")
     elif a[0] == "obs-test":
         obs_mayday()
+    elif a[0] == "alert-test":
+        if not os.environ.get("NTFY_TOPIC"):
+            sys.exit("NTFY_TOPIC isn't set in /etc/print-watch.env")
+        snaps = sorted(x for x in (BASE / "alerts").glob("20*.jpg"))
+        phone_alert("Print detector test: alerts are working.", snaps[-1] if snaps else None,
+                    title="Test", priority="default", tags="white_check_mark")
     elif a[0] == "tune" and len(a) > 1:
         # -> This was the tune bug fix: skip flags AND the word right after a flag.
         # Q: Walk `tune A --model m.pt B` through it. Which words end up in folders?
@@ -428,8 +588,13 @@ def main(a):
                    if not x.startswith("--") and not a[i - 1].startswith("--")]  # skip flag values
         tune(folders, a)
     elif a[0] == "status":
-        st = printer_status()
+        info = printer_info()
+        st = info["Status"] if info else None
         print(f"printer at {printer_host()}: {STATE_NAMES.get(st, st) if st is not None else 'unreachable'} ({st})")
+        if info:
+            pct, layer, layers, left = progress(info)
+            print(f"  progress: {pct if pct is None else round(pct, 1)}%  layer {layer}/{layers}  minutes left {left}")
+            print("  raw:", {k: v for k, v in info.items() if isinstance(v, (int, float))})
     else:
         print(__doc__)
 
