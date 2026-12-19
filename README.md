@@ -115,11 +115,11 @@ Other docs: [commands](docs/commands.md), [printer status codes](docs/printer-st
 **Status page:** while it's watching, the Pi also serves a little read-only JSON page at `http://<PI_IP>:8091/status` with the printer state, progress, the model's live confidence, and the last few checks. It's only on my home network. The two widgets in `widgets/` read it as OBS browser sources:
 
 - **Spaghetti-O-Meter:** the live confidence, where the cutoff is, and how many of the last 6 checks hit
-- **Print cat:** a pixel Russian Blue that walks across while it prints, freaks out on a Mayday, and sleeps when it's done. When a print actually finishes, it does a victory lap: zoomies, a little dance, then it waves at chat. Bring your own sound for that (save it as `widgets/victory.wav`)
+- **Ekno, the print cat:** a pixel Russian Blue (I named them Ekno, like techno). The catnip ball marks how far the print is, and Ekno bats it along, then stalks it, grooms, yawns, or paces while waiting, kind of like an idle NPC. Mayday = fur on end. When a print actually finishes, Ekno pounces the ball, does zoomies, a little dance, waves at chat, and naps next to the ball. Bring your own sound for that (save it as `widgets/victory.wav`). The frames are in `widgets/print-cat-sheet.png` if you want to redraw them
 
 When a print finishes on its own (not cancelled), the Pi also sends a "PRINT DONE" ping with a photo of the finished print. `print_detect.py victory-test` sends one so you can check it.
 
-Open either one with nothing set and it runs a demo. Add `?victory` to the cat's URL to see the lap. Point it at your Pi with `?pi=http://<PI_IP>:8091/status` at the end of the file URL.
+Open either one with nothing set and it runs a demo. Add `?victory` to Ekno's URL to see the lap. Point it at your Pi with `?pi=http://<PI_IP>:8091/status` at the end of the file URL.
 
 ## What's in here
 
@@ -127,7 +127,7 @@ Open either one with nothing set and it runs a demo. Add `?victory` to the cat's
 ├── print_detect.py              # the detector: watch, test, tune, status, obs-test, alert-test
 ├── train/train_failure_model.py # training script (I run it on my Mac)
 ├── models/model-v3.pt           # the current model (5.5 MB); model-v2.pt is the old one
-├── widgets/                     # OBS widgets: Spaghetti-O-Meter and the print cat
+├── widgets/                     # OBS widgets: Spaghetti-O-Meter and Ekno the print cat (+ sprite sheet)
 ├── config/print-watch.env.example
 ├── systemd/print-detect.service
 ├── legacy/print_watch.py        # my first frame collector, replaced by watch mode
