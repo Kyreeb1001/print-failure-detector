@@ -31,6 +31,10 @@ Test only the OBS connection (switches to Mayday once):
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py obs-test
 Test the phone alert (ntfy: sends a test push, plus the newest alert snapshot if there is one):
   ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py alert-test
+Test the "print done" ping (sends a live photo from the printer camera):
+  ~/print-watch/.venv/bin/python ~/print-watch/print_detect.py victory-test
+When a print finishes on its own (printing -> completed), it does a victory lap:
+"PRINT DONE" ping with a photo, and the status page says victory for 30 s.
 
 Settings are read from /etc/print-watch.env automatically (or the environment):
   PRINTER_CAM_URL, PRINTER_HOST (default: the camera URL's IP),
@@ -236,6 +240,8 @@ def phone_alert(text, image=None, title="MAYDAY", priority="urgent", tags="rotat
 # Q: Why only watch at 13 and not during prep (1, 16, 20)? What would the camera
 #    see during homing and leveling?
 PRINTING = 13
+COMPLETED = 9
+GAVE_UP = (0, 8, 14)   # idle, stopped (cancelled), error: no victory lap after these
 STATE_NAMES = {0: "idle", 1: "preparing", 5: "pausing", 6: "paused", 7: "stopping", 8: "stopped",
                9: "completed", 13: "printing", 14: "error", 16: "preparing", 20: "preparing", 21: "preparing"}
 # -> NEW (Dec 19): settings for the status page the OBS widgets read.
@@ -320,7 +326,7 @@ class Board:
         self.lock = threading.Lock()
         self.data = {"status": None, "state": "starting", "printing": False, "conf": 0.0, "recent": [],
                      "need": 3, "window": 6, "cutoff": 0.3, "alert_t": None,
-                     "pct": None, "layer": None, "layers": None, "min_left": None, **start}
+                     "pct": None, "layer": None, "layers": None, "min_left": None, "done_t": None, **start}
 
     def update(self, **changes):
         with self.lock:
@@ -330,6 +336,7 @@ class Board:
         with self.lock:
             d = dict(self.data)
         d["mayday"] = bool(d["alert_t"]) and time.time() - d["alert_t"] < 30   # widgets panic for 30 s
+        d["victory"] = bool(d["done_t"]) and time.time() - d["done_t"] < 30   # and celebrate for 30 s
         d["age"] = round(time.time() - d.get("t", time.time()), 1)
         return d
 
@@ -403,6 +410,9 @@ def watch(a):
     never = float("-inf")
     last_alert, last_save, fails = never, never, 0
     state, last_state_check = None, never
+    # Q: Why remember was_printing instead of just checking for status 9?
+    #    What would happen if I restarted the service while the printer sat at 'completed'?
+    was_printing = False   # did this job actually print? (so a finished print gets a victory lap)
     board = Board(need=need, window=window, cutoff=conf)
     start_status_page(board, STATUS_PORT)
     log(f"watching: every {every:g} s while printing, alert when {need} of the last {window} "
@@ -421,6 +431,13 @@ def watch(a):
                 # Q: Why wipe the recent hits as soon as the printer stops printing?
                 if new != PRINTING:
                     recent.clear()
+                if new == COMPLETED and was_printing:
+                    was_printing = False
+                    victory_lap(cam, alerts, board)
+                elif new in GAVE_UP:
+                    was_printing = False
+            if new == PRINTING:
+                was_printing = True
             state = new
             pct, layer, layers, left = progress(info)
             board.update(status=new, state=STATE_NAMES.get(new, str(new)) if new is not None else "unreachable",
@@ -493,6 +510,24 @@ def watch(a):
 
 # -> Turns a frame name like 105219.jpg into seconds since midnight (10:52:19).
 # Q: What breaks for a print that runs past midnight?
+# -> NEW (Dec 19): the opposite of Mayday. Runs once when a print finishes on its own.
+# Q: Why grab a fresh camera frame here instead of reusing the last one from the loop?
+#    (Hint: is the loop still grabbing frames once the printer says completed?)
+def victory_lap(cam, alerts, board):
+    """The print finished on its own: tell the widgets and the light hub, and ping my phone with a photo."""
+    board.update(done_t=time.time())
+    log("print COMPLETED: victory lap")
+    snap = None
+    try:
+        snap = alerts / f"done_{datetime.now():%Y-%m-%d_%H%M%S}.jpg"
+        snap.write_bytes(grab_frame(cam))
+    except Exception as e:
+        log(f"couldn't grab the finish photo ({e.__class__.__name__})")
+        snap = None
+    phone_alert(f"Print finished at {datetime.now():%H:%M}. Nice.", snap,
+                title="PRINT DONE", priority="default", tags="tada")
+
+
 def frame_seconds(name):
     t = name.split(".")[0]
     return int(t[:2]) * 3600 + int(t[2:4]) * 60 + int(t[4:6]) if t.isdigit() and len(t) == 6 else None
@@ -581,6 +616,12 @@ def main(a):
         snaps = sorted(x for x in (BASE / "alerts").glob("20*.jpg"))
         phone_alert("Print detector test: alerts are working.", snaps[-1] if snaps else None,
                     title="Test", priority="default", tags="white_check_mark")
+    elif a[0] == "victory-test":
+        if not os.environ.get("NTFY_TOPIC"):
+            sys.exit("NTFY_TOPIC isn't set in /etc/print-watch.env")
+        alerts = BASE / "alerts"
+        alerts.mkdir(parents=True, exist_ok=True)
+        victory_lap(os.environ.get("PRINTER_CAM_URL"), alerts, Board())
     elif a[0] == "tune" and len(a) > 1:
         # -> This was the tune bug fix: skip flags AND the word right after a flag.
         # Q: Walk `tune A --model m.pt B` through it. Which words end up in folders?

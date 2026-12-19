@@ -115,9 +115,11 @@ Other docs: [commands](docs/commands.md), [printer status codes](docs/printer-st
 **Status page:** while it's watching, the Pi also serves a little read-only JSON page at `http://<PI_IP>:8091/status` with the printer state, progress, the model's live confidence, and the last few checks. It's only on my home network. The two widgets in `widgets/` read it as OBS browser sources:
 
 - **Spaghetti-O-Meter:** the live confidence, where the cutoff is, and how many of the last 6 checks hit
-- **Print cat:** a pixel Russian Blue that walks across while it prints, freaks out on a Mayday, and sleeps when it's done
+- **Print cat:** a pixel Russian Blue that walks across while it prints, freaks out on a Mayday, and sleeps when it's done. When a print actually finishes, it does a victory lap: zoomies, a little dance, then it waves at chat. Bring your own sound for that (save it as `widgets/victory.wav`)
 
-Open either one with nothing set and it runs a demo. Point it at your Pi with `?pi=http://<PI_IP>:8091/status` at the end of the file URL.
+When a print finishes on its own (not cancelled), the Pi also sends a "PRINT DONE" ping with a photo of the finished print. `print_detect.py victory-test` sends one so you can check it.
+
+Open either one with nothing set and it runs a demo. Add `?victory` to the cat's URL to see the lap. Point it at your Pi with `?pi=http://<PI_IP>:8091/status` at the end of the file URL.
 
 ## What's in here
 
@@ -143,6 +145,7 @@ Open either one with nothing set and it runs a demo. Point it at your Pi with `?
 - [x] Train v3 on my own failure frames so it catches thin spaghetti faster
 - [x] Get a ping on my phone when it pauses a print (ntfy)
 - [x] Status page plus OBS widgets
+- [x] Victory lap when a print finishes
 - [ ] Discord ping too
 - [ ] Catch other failures too, like blobs and layer shifts
 
