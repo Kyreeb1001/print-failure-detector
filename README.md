@@ -39,6 +39,22 @@ The Pi checks the camera every 5 seconds, but only while the printer says it's a
 
 My Mac does the training (Apple's GPU is way faster for that), and the Pi does the watching. The Pi runs the model at about 4 frames a second on its CPU, which is way more than it needs for one check every 5 seconds.
 
+## What's actually under the hood
+
+The model is **YOLO11n**, the smallest YOLO11. I didn't train it from scratch. I started from Ultralytics' `yolo11n.pt`, which already learned general shapes and edges from the COCO dataset, and fine-tuned it on spaghetti (transfer learning). `model-v3.pt` is the result: about 2.59 million learned weights.
+
+What happens to each frame:
+
+1. **Backbone + neck:** stacks of convolutions with **SiLU** activations pull out features at 3 scales, so it can spot a small blob and a huge nest.
+2. **Detection head:** for each spot on the image it predicts two things:
+   - **How sure it is it's spaghetti:** a **sigmoid** squashes the raw score into 0-1. Not softmax: softmax splits 100% across classes, and with only one class (spaghetti) it would always say 100%. Sigmoid scores it on its own.
+   - **Where the box is:** each side of the box is a little probability distribution over 16 distances, and a **softmax** turns that into one number (that's DFL, Distribution Focal Loss). So softmax is in here, just on the box side.
+3. **Cleanup:** drop anything under my 0.3 cutoff, then **NMS** (non-max suppression) merges overlapping boxes on the same mess.
+
+While training, it got graded with three losses: **BCE** for the spaghetti score, and **CIoU** + **DFL** for how well the boxes line up.
+
+Then my code on top decides what a detection actually means. It only looks while the printer says it's printing. It needs 3 hits in the last 6 checks, not 1, and it waits out a cooldown before alerting again. The model just says "that looks like spaghetti." Those rules are what turn that into pausing a print.
+
 ## How it's going
 
 | Test | Result |
