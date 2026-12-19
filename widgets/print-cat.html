@@ -257,7 +257,7 @@ function render(s, t) {
   document.getElementById('state').textContent = s.offline ? 'PI OFFLINE · NAPPING' : {
     run: `PRINTING ${pct}%`, sit: `PAUSED ${pct}%`, panic: `MAYDAY! ${pct}%`, lie: 'WARMING UP', flop: 'CANCELLED',
     sleep: s.status === 9 ? 'DONE · ZZZ' : 'IDLE · NAPPING' }[pose];
-  document.getElementById('detail').textContent = s.layer
+  document.getElementById('detail').textContent = s.layer && ![0, 7, 8].includes(s.status)
     ? `LAYER ${s.layer}/${s.layers}${s.minLeft != null && s.status === 13 ? ` · ${s.minLeft} MIN LEFT` : ''}` : '';
 }
 
