@@ -1,4 +1,4 @@
-# 🍝 Print Failure Detector
+# Print Failure Detector
 
 My printer has a camera, so I figured it should actually do something with it.
 
